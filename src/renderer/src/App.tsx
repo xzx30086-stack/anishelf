@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { DEFAULT_SETTINGS } from '@shared/constants'
 import type {
   AppSettings,
+  AppUpdateInfo,
   DashboardPayload,
   PlaybackStatusEvent,
   ScanProgressEvent
@@ -51,6 +52,7 @@ export const App: React.FC = () => {
   })
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [onboardingOpen, setOnboardingOpen] = useState(false)
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null)
 
   const pushToast = useCallback(
     (toast: { type: 'info' | 'success' | 'warning' | 'error'; message: string }) => {
@@ -128,6 +130,27 @@ export const App: React.FC = () => {
       unsubToast()
     }
   }, [reloadAll, pushToast])
+
+  // Silent background update check shortly after launch
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void window.anishelf
+        .checkForUpdates()
+        .then((info) => {
+          setUpdateInfo(info)
+          if (info.hasUpdate) {
+            pushToast({
+              type: 'info',
+              message: `发现新版本 v${info.latestVersion}，可在「设置」中查看下载`
+            })
+          }
+        })
+        .catch(() => {
+          // Ignore silent startup update failure
+        })
+    }, 3500)
+    return () => clearTimeout(timer)
+  }, [pushToast])
 
   // Apply light/dark/system theme to <html data-theme="...">
   useEffect(() => {
@@ -292,6 +315,8 @@ export const App: React.FC = () => {
                 <SettingsPage
                   settings={settings}
                   scanStatus={scanStatus}
+                  updateInfo={updateInfo}
+                  onUpdateInfoChanged={setUpdateInfo}
                   onUpdateSettings={handleUpdateSettings}
                   onTriggerScan={() => void handleTriggerScan()}
                   onOpenOnboarding={() => setOnboardingOpen(true)}

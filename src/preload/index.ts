@@ -76,6 +76,7 @@ const api: AniShelfApi = {
     ipcRenderer.invoke('library:organize-execute', selectedIds, rule),
   getLastOrganizeJournal: () => ipcRenderer.invoke('library:organize-journal'),
   undoLastOrganize: () => ipcRenderer.invoke('library:organize-undo'),
+  checkForUpdates: () => ipcRenderer.invoke('app:check-update'),
   syncAllBangumi: () => ipcRenderer.invoke('bangumi:sync-all'),
   syncSeasonBangumi: (seasonId: number) => ipcRenderer.invoke('bangumi:sync-season', seasonId),
   retrySyncQueue: () => ipcRenderer.invoke('bangumi:retry-queue'),

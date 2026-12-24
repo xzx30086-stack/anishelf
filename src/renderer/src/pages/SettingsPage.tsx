@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Cloud,
   Compass,
+  ExternalLink,
   FolderOpen,
   FolderPlus,
   FolderSync,
@@ -16,6 +17,7 @@ import {
 import type {
   AniRssImportPreview,
   AppSettings,
+  AppUpdateInfo,
   CloudSourceConfig,
   CloudSourceTestResult,
   PlayerDiagnostic,
@@ -26,6 +28,8 @@ import { OrganizeLibraryModal } from '../components/OrganizeLibraryModal'
 interface SettingsPageProps {
   settings: AppSettings
   scanStatus: ScanProgressEvent
+  updateInfo: AppUpdateInfo | null
+  onUpdateInfoChanged: (info: AppUpdateInfo) => void
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
   onTriggerScan: () => void
   onOpenOnboarding: () => void
@@ -34,6 +38,8 @@ interface SettingsPageProps {
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
   scanStatus,
+  updateInfo,
+  onUpdateInfoChanged,
   onUpdateSettings,
   onTriggerScan,
   onOpenOnboarding
@@ -45,6 +51,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [verifyingTmdb, setVerifyingTmdb] = useState(false)
   const [tmdbFeedback, setTmdbFeedback] = useState<{ ok: boolean; message: string } | null>(null)
   const [organizeOpen, setOrganizeOpen] = useState(false)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+
+  const handleCheckUpdate = async (): Promise<void> => {
+    setCheckingUpdate(true)
+    try {
+      const info = await window.anishelf.checkForUpdates()
+      onUpdateInfoChanged(info)
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
 
   // Cloud source form state
   const [cloudFormOpen, setCloudFormOpen] = useState(false)
@@ -204,22 +221,77 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <div className="px-7 py-6 space-y-8 max-w-4xl mx-auto pb-16">
       <div
-        className="pb-4 border-b flex items-center justify-between gap-3"
+        className="pb-4 border-b flex flex-wrap items-center justify-between gap-3"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <h1 className="text-lg font-semibold tracking-tight">设置</h1>
-        <button
-          type="button"
-          onClick={onOpenOnboarding}
-          className="inline-flex items-center gap-1.5 px-3 h-8 rounded-xl text-xs font-medium border hover:bg-[var(--bg-hover)] cursor-pointer"
-          style={{
-            borderColor: 'var(--border-strong)',
-            color: 'var(--text-secondary)'
-          }}
-        >
-          <Compass className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-          <span>新手引导</span>
-        </button>
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-lg font-semibold tracking-tight">设置</h1>
+          <span
+            className="text-[11px] font-mono px-2 py-0.5 rounded-full"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              color: 'var(--text-muted)'
+            }}
+          >
+            v{updateInfo?.currentVersion || '1.0.0'}
+          </span>
+          {updateInfo?.hasUpdate && (
+            <button
+              type="button"
+              onClick={() => void window.anishelf.openExternal(updateInfo.releaseUrl)}
+              className="inline-flex items-center gap-1 px-2.5 h-6 rounded-full text-[11px] font-medium cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent)'
+              }}
+            >
+              <span>新版本 v{updateInfo.latestVersion}</span>
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={() => void handleCheckUpdate()}
+            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-xl text-xs font-medium border hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
+            style={{
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-secondary)'
+            }}
+            title={
+              updateInfo
+                ? updateInfo.error
+                  ? `上次检查失败：${updateInfo.error}`
+                  : updateInfo.hasUpdate
+                    ? `发现新版本 v${updateInfo.latestVersion}`
+                    : `当前已是最新版本 (v${updateInfo.currentVersion})`
+                : '检查 GitHub Releases 最新版本'
+            }
+          >
+            {checkingUpdate ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {updateInfo && !updateInfo.hasUpdate && !updateInfo.error ? '已是最新' : '检查更新'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenOnboarding}
+            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-xl text-xs font-medium border hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-secondary)'
+            }}
+          >
+            <Compass className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+            <span>新手引导</span>
+          </button>
+        </div>
       </div>
 
       {/* 1. Media Library Folders */}

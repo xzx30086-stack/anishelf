@@ -317,6 +317,16 @@ export interface OrganizeJournalSummary {
   count: number
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  releaseUrl: string
+  releaseNotes: string
+  publishedAt: string
+  error?: string
+}
+
 export interface AniShelfApi {
   windowMinimize: () => Promise<void>
   windowToggleMaximize: () => Promise<boolean>
@@ -422,6 +432,7 @@ export interface AniShelfApi {
   ) => Promise<OrganizeExecuteResult>
   getLastOrganizeJournal: () => Promise<OrganizeJournalSummary>
   undoLastOrganize: () => Promise<OrganizeExecuteResult>
+  checkForUpdates: () => Promise<AppUpdateInfo>
   syncAllBangumi: () => Promise<{
     ok: boolean
     pulledSeasons: number

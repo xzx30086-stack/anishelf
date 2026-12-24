@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import fs from 'node:fs'
 import type {
   AppSettings,
@@ -26,6 +26,7 @@ import {
   resolveSeriesBackdrop,
   verifyTmdbApiKey
 } from '../services/tmdb'
+import { checkGitHubAppUpdate } from '../services/updater'
 
 function broadcast(channel: string, payload?: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -696,6 +697,10 @@ export function registerIpcHandlers(): {
       })
     }
     return result
+  })
+
+  ipcMain.handle('app:check-update', () => {
+    return checkGitHubAppUpdate(app.getVersion(), db.getSettings())
   })
 
   return { syncEngine, scanner, player }
