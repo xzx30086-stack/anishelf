@@ -1,0 +1,33 @@
+appId: com.anishelf.desktop
+productName: AniShelf
+electronDownload:
+  mirror: https://npmmirror.com/mirrors/electron/
+directories:
+  buildResources: resources
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: resources/mpv
+    to: mpv
+    filter:
+      - "**/*"
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AniShelf
+portable:
+  artifactName: "${productName}-${version}-Portable.exe"

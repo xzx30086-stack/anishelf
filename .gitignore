@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build & packaging outputs
+out/
+dist/
+release/
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Local data & logs
+.data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+npm-debug.log*
+
+# Portable mpv binaries (keep README.txt)
+resources/mpv/*.exe
+resources/mpv/*.dll
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

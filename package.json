@@ -1,0 +1,38 @@
+{
+  "name": "anishelf",
+  "version": "1.0.0",
+  "description": "Modern minimalist local anime library desktop app with two-way Bangumi sync and mpv playback",
+  "main": "./out/main/index.js",
+  "author": "AniShelf",
+  "license": "MIT",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "pack:dir": "electron-vite build && node scripts/pack-win.mjs --dir",
+    "dist:win": "electron-vite build && node scripts/pack-win.mjs --win"
+  },
+  "dependencies": {
+    "framer-motion": "^12.5.0",
+    "lucide-react": "^0.487.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "undici": "^7.5.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.14",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^3.1.0",
+    "tailwindcss": "^4.0.14",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9"
+  }
+}
