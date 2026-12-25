@@ -1,10 +1,11 @@
-import { app, BrowserWindow, protocol, shell } from 'electron'
+import { app, BrowserWindow, protocol, safeStorage, shell } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { MEDIA_PROTOCOL } from '@shared/constants'
 import { getDatabase } from './db/database'
+import { configureSecretCrypto } from './db/secrets'
 import { registerIpcHandlers } from './ipc/handlers'
-import { getAppPaths } from './paths'
+import { getAppPaths, isAllowedMediaPath } from './paths'
 
 // Ensure smooth rendering even on machines with HIPS / restricted GPU sandboxes
 app.commandLine.appendSwitch('no-sandbox')
@@ -54,11 +55,32 @@ function createMainWindow(): BrowserWindow {
     mainWindow.show()
   })
 
+  mainWindow.on('maximize', () => {
+    mainWindow.webContents.send('anishelf:window-maximized', true)
+  })
+
+  mainWindow.on('unmaximize', () => {
+    mainWindow.webContents.send('anishelf:window-maximized', false)
+  })
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
     if (/^https?:\/\//i.test(details.url)) {
       void shell.openExternal(details.url)
     }
     return { action: 'deny' }
+  })
+
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : ''
+    const isAllowedLocal =
+      targetUrl.startsWith('file://') ||
+      (devUrl && targetUrl.startsWith(devUrl))
+    if (!isAllowedLocal) {
+      event.preventDefault()
+      if (/^https?:\/\//i.test(targetUrl)) {
+        void shell.openExternal(targetUrl)
+      }
+    }
   })
 
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
@@ -84,8 +106,8 @@ if (!gotSingleLock) {
   })
 
   app.whenReady().then(() => {
+    configureSecretCrypto(safeStorage)
     const appPaths = getAppPaths()
-    const allowedRoot = path.resolve(appPaths.dataRoot).toLowerCase()
 
     protocol.handle(MEDIA_PROTOCOL, async (request) => {
       try {
@@ -95,7 +117,8 @@ if (!gotSingleLock) {
           return new Response('Missing path', { status: 400 })
         }
         const resolved = path.resolve(rawPath)
-        if (!resolved.toLowerCase().startsWith(allowedRoot)) {
+        const libraryDirs = getDatabase().getSettings().libraryDirs
+        if (!isAllowedMediaPath(resolved, appPaths.dataRoot, libraryDirs)) {
           return new Response('Forbidden path', { status: 403 })
         }
         const bytes = await fs.readFile(resolved)

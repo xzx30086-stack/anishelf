@@ -136,7 +136,7 @@ export const EditMetadataModal: React.FC<EditMetadataModalProps> = ({
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-strong)',
-          boxShadow: 'var(--shadow-popover)'
+          boxShadow: 'var(--shadow-modal)'
         }}
       >
         {/* Header */}

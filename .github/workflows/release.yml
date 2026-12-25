@@ -34,6 +34,57 @@ jobs:
       - name: Build application
         run: npm run build
 
+      - name: Stage portable mpv binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $headers = @{
+            "User-Agent" = "AniShelf-Release-Builder"
+            "Accept"     = "application/vnd.github+json"
+          }
+          if ($env:GH_TOKEN) {
+            $headers["Authorization"] = "Bearer $env:GH_TOKEN"
+          }
+
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -match '^mpv-x86_64-\d{8}-git-.*\.7z$' } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $release.assets | Where-Object { $_.name -match '^mpv-x86_64-(?!v3|dev|gcc).*\.7z$' } | Select-Object -First 1
+          }
+          if (-not $asset) {
+            throw "Could not find a standard mpv-x86_64 .7z asset in shinchiro/mpv-winbuild-cmake latest release."
+          }
+
+          Write-Host "Downloading $($asset.name)..."
+          $archivePath = Join-Path $env:RUNNER_TEMP $asset.name
+          $extractDir = Join-Path $env:RUNNER_TEMP "mpv-portable-extract"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath -Headers $headers
+
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+          & 7z x $archivePath "-o$extractDir" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            throw "7z extraction failed with exit code $LASTEXITCODE"
+          }
+
+          $mpvExe = Get-ChildItem -Path $extractDir -Recurse -Filter "mpv.exe" | Select-Object -First 1
+          if (-not $mpvExe) {
+            throw "mpv.exe not found inside $($asset.name)"
+          }
+
+          $targetDir = Join-Path $PWD "resources\mpv"
+          New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+          Copy-Item -Path $mpvExe.FullName -Destination (Join-Path $targetDir "mpv.exe") -Force
+
+          Get-ChildItem -Path $mpvExe.DirectoryName -Filter "*.dll" -File | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination $targetDir -Force
+          }
+
+          Write-Host "Staged portable mpv into resources\mpv:"
+          Get-ChildItem -Path $targetDir | Format-Table Name, Length -AutoSize
+
       - name: Package Windows NSIS & Portable installers
         run: npx electron-builder --win --publish never
 

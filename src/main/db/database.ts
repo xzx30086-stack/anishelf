@@ -23,6 +23,11 @@ import { DEFAULT_ORGANIZE_RULE, DEFAULT_SETTINGS } from '@shared/constants'
 import { getAppPaths, toMediaUrl } from '../paths'
 import { isCloudPath, parseCloudPath } from '../services/cloudSource'
 import { SCHEMA_SQL } from './schema'
+import {
+  decryptSettingsSecrets,
+  encryptSettingsSecrets,
+  isSecretEncryptionReady
+} from './secrets'
 
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback
@@ -89,6 +94,16 @@ export class AppDatabase {
   }
 
   // ---- Settings ----
+  private persistEncryptedSettings(settings: AppSettings): void {
+    const stored = encryptSettingsSecrets(settings)
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value_json) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`
+      )
+      .run('app_settings', JSON.stringify(stored))
+  }
+
   getSettings(): AppSettings {
     const row = this.db
       .prepare('SELECT value_json FROM settings WHERE key = ?')
@@ -97,7 +112,7 @@ export class AppDatabase {
       return { ...DEFAULT_SETTINGS }
     }
     const parsed = safeJsonParse<Partial<AppSettings>>(row.value_json, {})
-    return {
+    const merged: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
       libraryDirs: Array.isArray(parsed.libraryDirs)
@@ -119,6 +134,16 @@ export class AppDatabase {
               tokens: DEFAULT_ORGANIZE_RULE.tokens.map((t) => ({ ...t }))
             }
     }
+
+    const { decrypted, hadPlaintextSecrets } = decryptSettingsSecrets(merged)
+    if (hadPlaintextSecrets && isSecretEncryptionReady()) {
+      try {
+        this.persistEncryptedSettings(decrypted)
+      } catch {
+        // Non-fatal: continue returning decrypted settings
+      }
+    }
+    return decrypted
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
@@ -131,12 +156,7 @@ export class AppDatabase {
         new Set(patch.libraryDirs.map((d) => d.trim()).filter(Boolean))
       )
     }
-    this.db
-      .prepare(
-        `INSERT INTO settings (key, value_json) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`
-      )
-      .run('app_settings', JSON.stringify(next))
+    this.persistEncryptedSettings(next)
     return next
   }
 
@@ -379,11 +399,11 @@ export class AppDatabase {
       | undefined
 
     let effectiveTmdbId = primarySeason?.tmdb_id ?? null
-    if (primarySeason && input.tmdbId !== undefined) {
+    if (input.tmdbId !== undefined) {
       effectiveTmdbId = input.tmdbId && input.tmdbId > 0 ? input.tmdbId : null
       this.db
-        .prepare('UPDATE seasons SET tmdb_id = ?, updated_at = ? WHERE id = ?')
-        .run(effectiveTmdbId, now, primarySeason.id)
+        .prepare('UPDATE seasons SET tmdb_id = ?, updated_at = ? WHERE series_id = ?')
+        .run(effectiveTmdbId, now, seriesId)
     }
 
     return {
@@ -1155,45 +1175,65 @@ export class AppDatabase {
       .prepare('SELECT * FROM series ORDER BY updated_at DESC, id DESC')
       .all() as Array<Record<string, unknown>>
 
+    if (seriesRows.length === 0) return []
+
+    const allSeasons = this.db
+      .prepare(
+        `SELECT id, series_id, total_episodes, collection_status, cover_path, backdrop_path, season_number
+         FROM seasons
+         ORDER BY CASE WHEN season_number = 0 THEN 999 ELSE season_number END ASC, id ASC`
+      )
+      .all() as Array<{
+      id: number
+      series_id: number
+      total_episodes: number
+      collection_status: number
+      cover_path: string | null
+      backdrop_path: string | null
+      season_number: number
+    }>
+
+    const seasonsBySeries = new Map<number, typeof allSeasons>()
+    for (const sn of allSeasons) {
+      const list = seasonsBySeries.get(sn.series_id)
+      if (list) list.push(sn)
+      else seasonsBySeries.set(sn.series_id, [sn])
+    }
+
+    const epStatRows = this.db
+      .prepare(
+        `SELECT
+           sn.series_id,
+           COUNT(*) AS ep_count,
+           SUM(CASE WHEN e.watch_state = 'watched' THEN 1 ELSE 0 END) AS watched_count,
+           SUM(CASE WHEN e.watch_state = 'in_progress' THEN 1 ELSE 0 END) AS progress_count
+         FROM episodes e
+         JOIN seasons sn ON sn.id = e.season_id
+         WHERE e.is_special = 0
+           AND (EXISTS(SELECT 1 FROM media_files mf WHERE mf.episode_id = e.id) OR e.watch_state != 'unwatched' OR e.bgm_episode_id IS NOT NULL)
+         GROUP BY sn.series_id`
+      )
+      .all() as Array<{
+      series_id: number
+      ep_count: number
+      watched_count: number | null
+      progress_count: number | null
+    }>
+
+    const epStatsBySeries = new Map(epStatRows.map((r) => [r.series_id, r]))
+
     const summaries: SeriesSummary[] = []
 
     for (const s of seriesRows) {
       const seriesId = s.id as number
-      const seasons = this.db
-        .prepare('SELECT id, total_episodes, collection_status, cover_path, backdrop_path, season_number FROM seasons WHERE series_id = ? ORDER BY CASE WHEN season_number = 0 THEN 999 ELSE season_number END ASC, id ASC')
-        .all(seriesId) as Array<{
-        id: number
-        total_episodes: number
-        collection_status: number
-        cover_path: string | null
-        backdrop_path: string | null
-        season_number: number
-      }>
+      const seasons = seasonsBySeries.get(seriesId)
+      if (!seasons || seasons.length === 0) continue
 
-      if (seasons.length === 0) continue
-
-      const epStats = this.db
-        .prepare(
-          `SELECT
-             COUNT(*) AS ep_count,
-             SUM(CASE WHEN e.watch_state = 'watched' THEN 1 ELSE 0 END) AS watched_count,
-             SUM(CASE WHEN e.watch_state = 'in_progress' THEN 1 ELSE 0 END) AS progress_count
-           FROM episodes e
-           JOIN seasons sn ON sn.id = e.season_id
-           WHERE sn.series_id = ?
-             AND e.is_special = 0
-             AND (EXISTS(SELECT 1 FROM media_files mf WHERE mf.episode_id = e.id) OR e.watch_state != 'unwatched' OR e.bgm_episode_id IS NOT NULL)`
-        )
-        .get(seriesId) as {
-        ep_count: number
-        watched_count: number | null
-        progress_count: number | null
-      }
-
+      const epStats = epStatsBySeries.get(seriesId)
       const seasonTotalSum = seasons.reduce((acc, sn) => acc + (sn.total_episodes || 0), 0)
-      const totalEpisodes = Math.max(epStats.ep_count || 0, seasonTotalSum)
-      const watchedEpisodes = epStats.watched_count || 0
-      const inProgressEpisodes = epStats.progress_count || 0
+      const totalEpisodes = Math.max(epStats?.ep_count || 0, seasonTotalSum)
+      const watchedEpisodes = epStats?.watched_count || 0
+      const inProgressEpisodes = epStats?.progress_count || 0
 
       // Determine representative collection status: prefer 'doing'(3), then 'collect'(2), then 'wish'(1)
       let repStatus: BangumiCollectionType = 0

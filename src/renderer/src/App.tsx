@@ -115,6 +115,10 @@ export const App: React.FC = () => {
       })
     })
 
+    const unsubSettings = window.anishelf.onSettingsUpdated((nextSettings) => {
+      setSettings(nextSettings)
+    })
+
     const unsubPlay = window.anishelf.onPlaybackStatus((ev) => {
       setPlaybackStatus(ev)
     })
@@ -126,6 +130,7 @@ export const App: React.FC = () => {
     return () => {
       unsubScan()
       unsubLib()
+      unsubSettings()
       unsubPlay()
       unsubToast()
     }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   CheckCircle2,
   Cloud,
@@ -48,6 +48,66 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [aniPreview, setAniPreview] = useState<AniRssImportPreview | null>(null)
   const [importingAni, setImportingAni] = useState(false)
   const [tmdbKeyInput, setTmdbKeyInput] = useState(settings.tmdbApiKey)
+  const [customMpvInput, setCustomMpvInput] = useState(settings.customMpvPath)
+  const [mpvExtraArgsInput, setMpvExtraArgsInput] = useState(settings.mpvExtraArgs)
+  const [thresholdInput, setThresholdInput] = useState(settings.completionThreshold)
+  const [anirssDirInput, setAnirssDirInput] = useState(settings.anirssDir)
+  const [customProxyInput, setCustomProxyInput] = useState(settings.customProxyUrl)
+  const [bgmApiBaseInput, setBgmApiBaseInput] = useState(settings.bgmApiBase)
+  const [tmdbApiBaseInput, setTmdbApiBaseInput] = useState(settings.tmdbApiBase)
+
+  const pendingPatchRef = useRef<Partial<AppSettings>>({})
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const onUpdateSettingsRef = useRef(onUpdateSettings)
+  onUpdateSettingsRef.current = onUpdateSettings
+
+  const scheduleSettingsPatch = (patch: Partial<AppSettings>, delayMs = 350): void => {
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch }
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current)
+    debounceTimerRef.current = setTimeout(() => {
+      const toFlush = pendingPatchRef.current
+      pendingPatchRef.current = {}
+      debounceTimerRef.current = null
+      if (Object.keys(toFlush).length > 0) {
+        void onUpdateSettingsRef.current(toFlush)
+      }
+    }, delayMs)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current)
+        const toFlush = pendingPatchRef.current
+        pendingPatchRef.current = {}
+        if (Object.keys(toFlush).length > 0) {
+          void onUpdateSettingsRef.current(toFlush)
+        }
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    setCustomMpvInput(settings.customMpvPath)
+  }, [settings.customMpvPath])
+  useEffect(() => {
+    setMpvExtraArgsInput(settings.mpvExtraArgs)
+  }, [settings.mpvExtraArgs])
+  useEffect(() => {
+    setThresholdInput(settings.completionThreshold)
+  }, [settings.completionThreshold])
+  useEffect(() => {
+    setAnirssDirInput(settings.anirssDir)
+  }, [settings.anirssDir])
+  useEffect(() => {
+    setCustomProxyInput(settings.customProxyUrl)
+  }, [settings.customProxyUrl])
+  useEffect(() => {
+    setBgmApiBaseInput(settings.bgmApiBase)
+  }, [settings.bgmApiBase])
+  useEffect(() => {
+    setTmdbApiBaseInput(settings.tmdbApiBase)
+  }, [settings.tmdbApiBase])
   const [verifyingTmdb, setVerifyingTmdb] = useState(false)
   const [tmdbFeedback, setTmdbFeedback] = useState<{ ok: boolean; message: string } | null>(null)
   const [organizeOpen, setOrganizeOpen] = useState(false)
@@ -233,7 +293,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               color: 'var(--text-muted)'
             }}
           >
-            v{updateInfo?.currentVersion || '1.0.0'}
+            v{updateInfo?.currentVersion || '1.0.1'}
           </span>
           {updateInfo?.hasUpdate && (
             <button
@@ -746,8 +806,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <div className="flex gap-2">
             <input
               type="text"
-              value={settings.customMpvPath}
-              onChange={(e) => void onUpdateSettings({ customMpvPath: e.target.value })}
+              value={customMpvInput}
+              onChange={(e) => {
+                setCustomMpvInput(e.target.value)
+                scheduleSettingsPatch({ customMpvPath: e.target.value })
+              }}
               placeholder="选择 mpv.exe 或 mpvnet.exe 路径..."
               className="flex-1 h-9 px-3 rounded-lg text-xs border outline-none font-mono"
               style={{
@@ -792,8 +855,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <label className="text-xs font-medium">附加启动参数</label>
             <input
               type="text"
-              value={settings.mpvExtraArgs}
-              onChange={(e) => void onUpdateSettings({ mpvExtraArgs: e.target.value })}
+              value={mpvExtraArgsInput}
+              onChange={(e) => {
+                setMpvExtraArgsInput(e.target.value)
+                scheduleSettingsPatch({ mpvExtraArgs: e.target.value })
+              }}
               placeholder="--hwdec=auto"
               className="w-full h-9 px-3 rounded-lg text-xs border outline-none font-mono"
               style={{
@@ -806,17 +872,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium">
-              完播判定与自动打格子阈值：{settings.completionThreshold}%
+              完播判定与自动打格子阈值：{thresholdInput}%
             </label>
             <input
               type="range"
               min={65}
               max={96}
               step={1}
-              value={settings.completionThreshold}
-              onChange={(e) =>
-                void onUpdateSettings({ completionThreshold: Number(e.target.value) })
-              }
+              value={thresholdInput}
+              onChange={(e) => {
+                const val = Number(e.target.value)
+                setThresholdInput(val)
+                scheduleSettingsPatch({ completionThreshold: val }, 250)
+              }}
               className="w-full accent-[var(--accent)] cursor-pointer mt-2"
             />
           </div>
@@ -862,8 +930,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div className="flex gap-2">
           <input
             type="text"
-            value={settings.anirssDir}
-            onChange={(e) => void onUpdateSettings({ anirssDir: e.target.value })}
+            value={anirssDirInput}
+            onChange={(e) => {
+              setAnirssDirInput(e.target.value)
+              scheduleSettingsPatch({ anirssDir: e.target.value })
+            }}
             placeholder="ANI-RSS 目录路径（留空则自动探测 C:\Users\...\ani-rss）"
             className="flex-1 h-9 px-3 rounded-lg text-xs border outline-none font-mono"
             style={{
@@ -961,8 +1032,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <label className="text-xs font-medium">代理地址</label>
               <input
                 type="text"
-                value={settings.customProxyUrl}
-                onChange={(e) => void onUpdateSettings({ customProxyUrl: e.target.value })}
+                value={customProxyInput}
+                onChange={(e) => {
+                  setCustomProxyInput(e.target.value)
+                  scheduleSettingsPatch({ customProxyUrl: e.target.value })
+                }}
                 placeholder="http://127.0.0.1:7897"
                 className="w-full h-9 px-3 rounded-lg text-xs border outline-none font-mono"
                 style={{
@@ -983,7 +1057,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               value={tmdbKeyInput}
               onChange={(e) => {
                 setTmdbKeyInput(e.target.value)
-                void onUpdateSettings({ tmdbApiKey: e.target.value })
+                scheduleSettingsPatch({ tmdbApiKey: e.target.value })
               }}
               placeholder="v3 API Key 或 v4 Read Access Token"
               className="flex-1 h-9 px-3 rounded-lg text-xs border outline-none font-mono"
@@ -1039,8 +1113,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <label className="text-xs font-medium">Bangumi API 基址</label>
             <input
               type="text"
-              value={settings.bgmApiBase}
-              onChange={(e) => void onUpdateSettings({ bgmApiBase: e.target.value })}
+              value={bgmApiBaseInput}
+              onChange={(e) => {
+                setBgmApiBaseInput(e.target.value)
+                scheduleSettingsPatch({ bgmApiBase: e.target.value })
+              }}
               placeholder="https://api.bgm.tv"
               className="w-full h-9 px-3 rounded-lg text-xs border outline-none font-mono"
               style={{
@@ -1055,8 +1132,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <label className="text-xs font-medium">TMDB API 基址</label>
             <input
               type="text"
-              value={settings.tmdbApiBase}
-              onChange={(e) => void onUpdateSettings({ tmdbApiBase: e.target.value })}
+              value={tmdbApiBaseInput}
+              onChange={(e) => {
+                setTmdbApiBaseInput(e.target.value)
+                scheduleSettingsPatch({ tmdbApiBase: e.target.value })
+              }}
               placeholder="https://api.themoviedb.org/3"
               className="w-full h-9 px-3 rounded-lg text-xs border outline-none font-mono"
               style={{

@@ -85,6 +85,10 @@ const api: AniShelfApi = {
   onScanProgress: (cb: (event: ScanProgressEvent) => void) =>
     subscribeEvent('anishelf:scan-progress', cb),
   onLibraryUpdated: (cb: () => void) => subscribeEvent('anishelf:library-updated', cb),
+  onSettingsUpdated: (cb: (settings: AppSettings) => void) =>
+    subscribeEvent('anishelf:settings-updated', cb),
+  onWindowMaximizedChange: (cb: (maximized: boolean) => void) =>
+    subscribeEvent('anishelf:window-maximized', cb),
   onPlaybackStatus: (cb: (event: PlaybackStatusEvent) => void) =>
     subscribeEvent('anishelf:playback-status', cb),
   onToast: (cb) => subscribeEvent('anishelf:toast', cb)

@@ -76,6 +76,40 @@ export function getAppPaths(): AppPaths {
   return result
 }
 
+export const ALLOWED_MEDIA_IMAGE_EXTS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.avif',
+  '.gif'
+])
+
+export function isSubPath(parentDir: string, targetPath: string): boolean {
+  if (!parentDir || !targetPath) return false
+  const normParent = path.resolve(parentDir).toLowerCase()
+  const normTarget = path.resolve(targetPath).toLowerCase()
+  const rel = path.relative(normParent, normTarget)
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+export function isAllowedMediaPath(
+  targetPath: string,
+  dataRoot: string,
+  libraryDirs: string[]
+): boolean {
+  if (!targetPath) return false
+  const resolved = path.resolve(targetPath)
+  if (isSubPath(dataRoot, resolved)) {
+    return true
+  }
+  const ext = path.extname(resolved).toLowerCase()
+  if (!ALLOWED_MEDIA_IMAGE_EXTS.has(ext)) {
+    return false
+  }
+  return libraryDirs.some((dir) => Boolean(dir) && isSubPath(dir, resolved))
+}
+
 export function toMediaUrl(localFilePath: string | null | undefined): string | null {
   if (!localFilePath) return null
   try {

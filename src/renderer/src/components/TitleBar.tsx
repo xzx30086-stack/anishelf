@@ -36,6 +36,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   useEffect(() => {
     void window.anishelf.windowIsMaximized().then(setMaximized)
+    const unsubMax = window.anishelf.onWindowMaximizedChange(setMaximized)
     const onKeyDown = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -43,7 +44,10 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      unsubMax()
+      window.removeEventListener('keydown', onKeyDown)
+    }
   }, [])
 
   const handleToggleMaximize = async (): Promise<void> => {

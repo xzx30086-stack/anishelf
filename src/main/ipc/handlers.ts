@@ -147,7 +147,7 @@ export function registerIpcHandlers(): {
 
   ipcMain.handle('settings:update', (_ev, patch: Partial<AppSettings>) => {
     const updated = db.updateSettings(patch)
-    emitLibraryUpdated()
+    broadcast('anishelf:settings-updated', updated)
     return updated
   })
 
@@ -366,18 +366,45 @@ export function registerIpcHandlers(): {
       const record = db.getUnmatchedById(opts.unmatchedId)
       if (!record) throw new Error('待确认记录不存在')
 
-      const existingSeason = db.db
-        .prepare('SELECT id FROM seasons WHERE folder_path = ? LIMIT 1')
-        .get(record.folderPath) as { id: number } | undefined
+      // Prefer matching by media_files.file_path first (handles loose movie files whose unmatched key is the file path),
+      // then fall back to matching by season folder_path.
+      const existingByFile = db.db
+        .prepare(
+          `SELECT sn.id, sn.folder_path, sn.season_type
+           FROM seasons sn
+           JOIN media_files mf ON mf.season_id = sn.id
+           WHERE mf.file_path = ?
+           LIMIT 1`
+        )
+        .get(record.folderPath) as
+        | { id: number; folder_path: string; season_type: 'tv' | 'sp' | 'ova' | 'movie' }
+        | undefined
+
+      const existingByFolder = existingByFile
+        ? undefined
+        : (db.db
+            .prepare('SELECT id, folder_path, season_type FROM seasons WHERE folder_path = ? LIMIT 1')
+            .get(record.folderPath) as
+            | { id: number; folder_path: string; season_type: 'tv' | 'sp' | 'ova' | 'movie' }
+            | undefined)
+
+      const existingSeason = existingByFile ?? existingByFolder
+      const effectiveFolderPath = existingSeason?.folder_path || record.folderPath
+      const effectiveSeasonType =
+        existingSeason?.season_type === 'movie'
+          ? 'movie'
+          : opts.seasonNumber === 0
+            ? 'sp'
+            : 'tv'
 
       const settings = db.getSettings()
       const hydrated = await bindAndHydrateSeasonFromBangumi({
         db,
         settings,
         bgmSubjectId: opts.bgmSubjectId,
-        folderPath: record.folderPath,
+        folderPath: effectiveFolderPath,
         seasonNumber: opts.seasonNumber,
-        seasonType: opts.seasonNumber === 0 ? 'sp' : 'tv',
+        seasonType: effectiveSeasonType,
         episodeOffset: opts.episodeOffset,
         matchSource: 'manual',
         existingSeasonId: existingSeason?.id,

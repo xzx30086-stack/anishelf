@@ -1,6 +1,6 @@
 {
   "name": "anishelf",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Modern minimalist local anime library desktop app with two-way Bangumi sync and mpv playback",
   "main": "./out/main/index.js",
   "author": "AniShelf",

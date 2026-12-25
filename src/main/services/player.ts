@@ -120,6 +120,66 @@ function splitCliArgs(raw: string): string[] {
   return args
 }
 
+export function buildCloudHeaderArgs(headers: {
+  userAgent?: string
+  referrer?: string
+  extraHeaders?: Record<string, string>
+}): string[] {
+  const args: string[] = []
+  if (headers.userAgent) {
+    args.push(`--user-agent=${headers.userAgent}`)
+  }
+  if (headers.referrer) {
+    args.push(`--referrer=${headers.referrer}`)
+  }
+  for (const [k, v] of Object.entries(headers.extraHeaders || {})) {
+    if (!k || !v) continue
+    // Use --http-header-fields-append per header so values containing commas (e.g. Cookie) are never split by mpv
+    args.push(`--http-header-fields-append=${k}: ${v}`)
+  }
+  return args
+}
+
+export interface PlaylistTargetEntry {
+  target: string
+  headerArgs?: string[]
+  subtitleTargets?: string[]
+}
+
+export function buildPlaylistTargetArgs(entries: PlaylistTargetEntry[]): string[] {
+  if (entries.length === 0) return []
+  if (entries.length === 1) {
+    const only = entries[0]
+    const args: string[] = [...(only.headerArgs || [])]
+    for (const sub of only.subtitleTargets || []) {
+      args.push(`--sub-file=${sub}`)
+    }
+    args.push(only.target)
+    return args
+  }
+
+  const hasPerEntryOptions = entries.some(
+    (e) => (e.headerArgs && e.headerArgs.length > 0) || (e.subtitleTargets && e.subtitleTargets.length > 0)
+  )
+  if (!hasPerEntryOptions) {
+    return entries.map((e) => e.target)
+  }
+
+  // Use mpv per-file option groups (--{ ... --}) so each cloud/local playlist item keeps its own subtitles & HTTP headers
+  const args: string[] = []
+  for (const entry of entries) {
+    args.push('--{', entry.target)
+    if (entry.headerArgs && entry.headerArgs.length > 0) {
+      args.push(...entry.headerArgs)
+    }
+    for (const sub of entry.subtitleTargets || []) {
+      args.push(`--sub-file=${sub}`)
+    }
+    args.push('--}')
+  }
+  return args
+}
+
 function buildLuaScript(options: {
   eventsFilePath: string
   initialSeekSeconds: number
@@ -284,6 +344,7 @@ for ($i = 0; $i -lt 22; $i++) {
 
 export class PlayerService {
   private activeChild: ChildProcess | null = null
+  private activeTimer: ReturnType<typeof setInterval> | null = null
   private status: PlaybackStatusEvent = {
     active: false,
     episodeId: null,
@@ -298,6 +359,22 @@ export class PlayerService {
     private readonly onPlaybackStatus?: (ev: PlaybackStatusEvent) => void,
     private readonly onLibraryUpdated?: () => void
   ) {}
+
+  private stopActivePlayer(): void {
+    if (this.activeTimer) {
+      clearInterval(this.activeTimer)
+      this.activeTimer = null
+    }
+    const prev = this.activeChild
+    this.activeChild = null
+    if (prev && !prev.killed && prev.exitCode === null) {
+      try {
+        prev.kill()
+      } catch {
+        // Ignore if process already exited
+      }
+    }
+  }
 
   getStatus(): PlaybackStatusEvent {
     return { ...this.status }
@@ -370,39 +447,46 @@ export class PlayerService {
       mpvArgs.push(...splitCliArgs(settings.mpvExtraArgs))
     }
 
-    const playbackTargets: string[] = []
+    const playlistEntries: PlaylistTargetEntry[] = []
     if (isCloudSession) {
-      let headerApplied = false
       for (const item of queue) {
         if (!isCloudPath(item.file.filePath)) {
-          playbackTargets.push(item.file.filePath)
+          playlistEntries.push({
+            target: item.file.filePath,
+            subtitleTargets: item.file.subtitlePaths.filter((s) => !isCloudPath(s) && fs.existsSync(s))
+          })
           continue
         }
         try {
           const resolved = await resolveCloudPlaybackTarget(item.file.filePath, settings)
           if (!resolved) {
-            if (playbackTargets.length === 0) {
+            if (playlistEntries.length === 0) {
               return { ok: false, message: '无法解析网盘直链：请检查设置中的 OpenList / WebDAV 配置' }
             }
             break
           }
-          if (!headerApplied) {
-            headerApplied = true
-            if (resolved.userAgent) {
-              mpvArgs.push(`--user-agent=${resolved.userAgent}`)
-            }
-            if (resolved.referrer) {
-              mpvArgs.push(`--referrer=${resolved.referrer}`)
-            }
-            const extraEntries = Object.entries(resolved.extraHeaders)
-            if (extraEntries.length > 0) {
-              const fields = extraEntries.map(([k, v]) => `${k}: ${v}`).join(',')
-              mpvArgs.push(`--http-header-fields=${fields}`)
+          const subtitleTargets: string[] = []
+          for (const subPath of item.file.subtitlePaths) {
+            if (isCloudPath(subPath)) {
+              try {
+                const subRes = await resolveCloudPlaybackTarget(subPath, settings)
+                if (subRes?.url) {
+                  subtitleTargets.push(subRes.url)
+                }
+              } catch {
+                // ignore optional subtitle failure
+              }
+            } else if (fs.existsSync(subPath)) {
+              subtitleTargets.push(subPath)
             }
           }
-          playbackTargets.push(resolved.url)
+          playlistEntries.push({
+            target: resolved.url,
+            headerArgs: buildCloudHeaderArgs(resolved),
+            subtitleTargets
+          })
         } catch (err) {
-          if (playbackTargets.length === 0) {
+          if (playlistEntries.length === 0) {
             return {
               ok: false,
               message: `获取网盘播放直链失败：${(err as Error).message}`
@@ -411,40 +495,22 @@ export class PlayerService {
           break
         }
       }
-
-      if (playbackTargets.length === 1) {
-        for (const subPath of first.file.subtitlePaths) {
-          if (isCloudPath(subPath)) {
-            try {
-              const subRes = await resolveCloudPlaybackTarget(subPath, settings)
-              if (subRes?.url) {
-                mpvArgs.push(`--sub-file=${subRes.url}`)
-              }
-            } catch {
-              // ignore optional subtitle failure
-            }
-          } else if (fs.existsSync(subPath)) {
-            mpvArgs.push(`--sub-file=${subPath}`)
-          }
-        }
-      }
     } else {
-      if (queue.length === 1) {
-        for (const subPath of first.file.subtitlePaths) {
-          if (fs.existsSync(subPath)) {
-            mpvArgs.push(`--sub-file=${subPath}`)
-          }
-        }
-      }
       for (const item of queue) {
-        playbackTargets.push(item.file.filePath)
+        playlistEntries.push({
+          target: item.file.filePath,
+          subtitleTargets:
+            queue.length === 1
+              ? item.file.subtitlePaths.filter((s) => fs.existsSync(s))
+              : undefined
+        })
       }
     }
 
-    // Pass video paths/URLs directly as positional arguments so both mpv and mpv.net start playback reliably
-    for (const target of playbackTargets) {
-      mpvArgs.push(target)
-    }
+    mpvArgs.push(...buildPlaylistTargetArgs(playlistEntries))
+
+    // Ensure any previous mpv instance launched by AniShelf is terminated before starting a new one
+    this.stopActivePlayer()
 
     let child: ChildProcess
     try {
@@ -490,7 +556,7 @@ export class PlayerService {
 
       const freshLines = lines.slice(processedLines)
       processedLines = lines.length
-      let changedDb = false
+      let shouldNotifyUi = false
 
       const liveSettings = this.db.getSettings()
 
@@ -506,7 +572,7 @@ export class PlayerService {
         const qItem = queue[idx]
         if (!qItem) continue
 
-        if (ev.event === 'loaded') {
+        if (ev.event === 'loaded' && this.activeChild === child) {
           this.emitStatus({
             active: true,
             episodeId: qItem.episodeId,
@@ -514,6 +580,7 @@ export class PlayerService {
             episodeLabel: `EP ${qItem.episodeNumber}`,
             message: `正在播放：${qItem.seriesTitle} 第 ${qItem.episodeNumber} 话`
           })
+          shouldNotifyUi = true
         }
 
         let effectivePos = ev.pos
@@ -537,22 +604,34 @@ export class PlayerService {
             thumbnailPath: snapCandidate && fs.existsSync(snapCandidate) ? snapCandidate : null,
             completionThreshold: liveSettings.completionThreshold
           })
-          changedDb = true
+          if (
+            ev.event !== 'playing' ||
+            (outcome &&
+              (outcome.newlyWatched ||
+                outcome.firstWatchInSeason ||
+                outcome.allNormalEpisodesWatched))
+          ) {
+            shouldNotifyUi = true
+          }
           if (outcome && (outcome.newlyWatched || outcome.firstWatchInSeason || outcome.allNormalEpisodesWatched)) {
             this.syncEngine.handleProgressOutcome(outcome)
           }
         }
       }
 
-      if (changedDb) {
+      if (shouldNotifyUi) {
         this.onLibraryUpdated?.()
       }
     }
 
     const timer = setInterval(drainEvents, 1500)
+    this.activeTimer = timer
 
     child.on('exit', () => {
       clearInterval(timer)
+      if (this.activeTimer === timer) {
+        this.activeTimer = null
+      }
       // Give filesystem 250ms to flush shutdown screenshot & final JSONL line
       setTimeout(() => {
         drainEvents()

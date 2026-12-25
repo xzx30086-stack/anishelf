@@ -298,4 +298,42 @@ describe('AppDatabase & BangumiSyncEngine Integration', () => {
     expect(db.getSeriesDetail(seriesId)).toBeNull()
     expect(db.getAllSeriesSummaries()).toHaveLength(0)
   })
+
+  it('propagates manual tmdbId updates across all seasons of a multi-season series', () => {
+    const seriesId = db.findOrCreateSeries({
+      groupKey: 'frieren-tmdb',
+      canonicalTitle: '葬送的芙莉莲'
+    })
+    db.upsertSeason({
+      seriesId,
+      seasonNumber: 1,
+      seasonType: 'tv',
+      title: 'Season 1',
+      folderPath: path.join(tmpDir, 's1'),
+      matchSource: 'bangumi'
+    })
+    db.upsertSeason({
+      seriesId,
+      seasonNumber: 2,
+      seasonType: 'tv',
+      title: 'Season 2',
+      folderPath: path.join(tmpDir, 's2'),
+      matchSource: 'bangumi'
+    })
+
+    db.updateSeriesMetadataManually(seriesId, {
+      canonicalTitle: '葬送的芙莉莲',
+      originalTitle: '葬送のフリーレン',
+      summary: '测试简介',
+      year: '2023',
+      rating: 9.2,
+      tags: ['奇幻'],
+      tmdbId: 209867
+    })
+
+    const detail = db.getSeriesDetail(seriesId)!
+    expect(detail.seasons).toHaveLength(2)
+    expect(detail.seasons[0].tmdbId).toBe(209867)
+    expect(detail.seasons[1].tmdbId).toBe(209867)
+  })
 })

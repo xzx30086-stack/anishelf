@@ -1,14 +1,18 @@
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { ProxyAgent, fetch as undiciFetch } from 'undici'
 import type { AppSettings } from '@shared/types'
 import { loadAniRssSnapshot } from './anirss'
 
+const execFileAsync = promisify(execFile)
+
 export const USER_AGENT =
-  'AniShelf/1.0.0 (Windows NT 10.0; Win64; x64) (https://github.com/anishelf/anishelf)'
+  'AniShelf/1.0.1 (Windows NT 10.0; Win64; x64) (https://github.com/xzx30086-stack/anishelf)'
 
 let cachedSysProxy: { value: string; expiresAt: number } | null = null
+let inflightSysProxy: Promise<string> | null = null
 const proxyAgentCache = new Map<string, ProxyAgent>()
 
 function normalizeProxyUrl(raw: string): string {
@@ -32,7 +36,15 @@ function normalizeProxyUrl(raw: string): string {
   return `http://${trimmed}`
 }
 
-function detectWindowsSystemProxy(): string {
+export function parseWindowsProxyRegOutput(out: string): string {
+  const enableMatch = /ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)/.exec(out)
+  const enabled = enableMatch ? parseInt(enableMatch[1], 16) !== 0 : false
+  if (!enabled) return ''
+  const serverMatch = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/.exec(out)
+  return serverMatch ? normalizeProxyUrl(serverMatch[1]) : ''
+}
+
+async function detectWindowsSystemProxy(): Promise<string> {
   const now = Date.now()
   if (cachedSysProxy && cachedSysProxy.expiresAt > now) {
     return cachedSysProxy.value
@@ -55,32 +67,35 @@ function detectWindowsSystemProxy(): string {
     return ''
   }
 
-  try {
-    const out = execFileSync(
-      'reg.exe',
-      [
-        'query',
-        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
-      ],
-      { encoding: 'utf-8', timeout: 2500, windowsHide: true }
-    )
-    const enableMatch = /ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)/.exec(out)
-    const enabled = enableMatch ? parseInt(enableMatch[1], 16) !== 0 : false
-    if (!enabled) {
-      cachedSysProxy = { value: '', expiresAt: now + 15_000 }
-      return ''
-    }
-    const serverMatch = /ProxyServer\s+REG_SZ\s+([^\r\n]+)/.exec(out)
-    const server = serverMatch ? normalizeProxyUrl(serverMatch[1]) : ''
-    cachedSysProxy = { value: server, expiresAt: now + 15_000 }
-    return server
-  } catch {
-    cachedSysProxy = { value: '', expiresAt: now + 15_000 }
-    return ''
+  if (inflightSysProxy) {
+    return inflightSysProxy
   }
+
+  inflightSysProxy = (async () => {
+    try {
+      const { stdout } = await execFileAsync(
+        'reg.exe',
+        [
+          'query',
+          'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
+        ],
+        { encoding: 'utf-8', timeout: 2500, windowsHide: true }
+      )
+      const server = parseWindowsProxyRegOutput(stdout)
+      cachedSysProxy = { value: server, expiresAt: Date.now() + 15_000 }
+      return server
+    } catch {
+      cachedSysProxy = { value: '', expiresAt: Date.now() + 15_000 }
+      return ''
+    } finally {
+      inflightSysProxy = null
+    }
+  })()
+
+  return inflightSysProxy
 }
 
-export function resolveEffectiveProxyUrl(settings: AppSettings): string {
+export async function resolveEffectiveProxyUrl(settings: AppSettings): Promise<string> {
   if (settings.proxyMode === 'direct') {
     return ''
   }
@@ -122,7 +137,7 @@ export async function netRequest(
   options: RequestOptions = {}
 ): Promise<{ status: number; ok: boolean; text: () => Promise<string>; arrayBuffer: () => Promise<ArrayBuffer> }> {
   const timeoutMs = options.timeoutMs ?? 15_000
-  const proxyUrl = resolveEffectiveProxyUrl(settings)
+  const proxyUrl = await resolveEffectiveProxyUrl(settings)
   const headers: Record<string, string> = {
     'User-Agent': USER_AGENT,
     Accept: 'application/json, */*',

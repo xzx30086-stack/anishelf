@@ -446,6 +446,8 @@ export interface AniShelfApi {
 
   onScanProgress: (cb: (event: ScanProgressEvent) => void) => () => void
   onLibraryUpdated: (cb: () => void) => () => void
+  onSettingsUpdated: (cb: (settings: AppSettings) => void) => () => void
+  onWindowMaximizedChange: (cb: (maximized: boolean) => void) => () => void
   onPlaybackStatus: (cb: (event: PlaybackStatusEvent) => void) => () => void
   onToast: (cb: (toast: { type: 'info' | 'success' | 'warning' | 'error'; message: string }) => void) => () => void
 }
